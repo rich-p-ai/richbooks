@@ -1,0 +1,150 @@
+# PostgreSQL StatefulSet with Persistent Storage
+# Provides database for ledger data with 5GB persistent volume
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-service
+  namespace: richbooks
+  labels:
+    app: postgres
+spec:
+  ports:
+  - port: 5432
+    targetPort: 5432
+    name: postgres
+  clusterIP: None  # Headless service for StatefulSet
+  selector:
+    app: postgres
+
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: richbooks
+  labels:
+    app: postgres
+spec:
+  serviceName: postgres-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:16-alpine
+        ports:
+        - containerPort: 5432
+          name: postgres
+        env:
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_PASSWORD
+        - name: POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_DB
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+        resources:
+          requests:
+            memory: "1Gi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "1000m"
+        volumeMounts:
+        - name: postgres-storage
+          mountPath: /var/lib/postgresql/data
+        - name: init-scripts
+          mountPath: /docker-entrypoint-initdb.d
+        livenessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - richbooks
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+        readinessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - richbooks
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+      volumes:
+      - name: init-scripts
+        configMap:
+          name: postgres-init-scripts
+  volumeClaimTemplates:
+  - metadata:
+      name: postgres-storage
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      resources:
+        requests:
+          storage: 5Gi
+
+---
+# ConfigMap for initialization scripts
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init-scripts
+  namespace: richbooks
+data:
+  01-init-schema.sql: |
+    -- RichBooks Ledger Database Schema
+    CREATE TABLE IF NOT EXISTS ledger (
+        id SERIAL PRIMARY KEY,
+        restaurant_id INTEGER NOT NULL,
+        amount DECIMAL(10, 2) NOT NULL,
+        description TEXT NOT NULL,
+        date DATE NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT amount_check CHECK (amount IS NOT NULL)
+    );
+
+    -- Create indexes for performance
+    CREATE INDEX IF NOT EXISTS idx_ledger_restaurant_id ON ledger(restaurant_id);
+    CREATE INDEX IF NOT EXISTS idx_ledger_date ON ledger(date);
+    CREATE INDEX IF NOT EXISTS idx_ledger_updated_at ON ledger(updated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ledger_restaurant_date ON ledger(restaurant_id, date);
+
+    -- Create a function to automatically update updated_at timestamp
+    CREATE OR REPLACE FUNCTION update_updated_at_column()
+    RETURNS TRIGGER AS $$
+    BEGIN
+        NEW.updated_at = CURRENT_TIMESTAMP;
+        RETURN NEW;
+    END;
+    $$ language 'plpgsql';
+
+    -- Create trigger to call the function
+    CREATE TRIGGER update_ledger_updated_at 
+        BEFORE UPDATE ON ledger
+        FOR EACH ROW
+        EXECUTE FUNCTION update_updated_at_column();
+
+    -- Grant permissions
+    GRANT ALL PRIVILEGES ON TABLE ledger TO richbooks;
+    GRANT ALL PRIVILEGES ON SEQUENCE ledger_id_seq TO richbooks;
+

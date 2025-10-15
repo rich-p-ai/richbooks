@@ -1,0 +1,93 @@
+# CFO Agent Deployment
+# Financial insights agent using OpenAI Assistants API
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: cfo-agent
+  namespace: richbooks
+  labels:
+    app: cfo-agent
+spec:
+  type: NodePort
+  ports:
+  - port: 8000
+    targetPort: 8000
+    nodePort: 30001  # Accessible externally
+    protocol: TCP
+    name: http
+  selector:
+    app: cfo-agent
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cfo-agent
+  namespace: richbooks
+  labels:
+    app: cfo-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cfo-agent
+  template:
+    metadata:
+      labels:
+        app: cfo-agent
+    spec:
+      containers:
+      - name: cfo-agent
+        image: gcr.io/YOUR-PROJECT-ID/richbooks-cfo:latest  # UPDATE THIS
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+        env:
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: openai-secret
+              key: OPENAI_API_KEY
+        - name: POSTGRES_HOST
+          value: postgres-service
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_PASSWORD
+        - name: POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_DB
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+

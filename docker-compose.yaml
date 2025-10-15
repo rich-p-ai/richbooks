@@ -1,0 +1,160 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    build:
+      context: ./postgres
+      dockerfile: Dockerfile
+    container_name: richbooks-postgres
+    environment:
+      POSTGRES_USER: richbooks
+      POSTGRES_PASSWORD: richbooks123
+      POSTGRES_DB: richbooks
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./sample-data:/data:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U richbooks"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - richbooks-network
+
+  # CSV Import (runs once)
+  csv-import:
+    image: python:3.11-slim
+    container_name: richbooks-csv-import
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: richbooks
+      POSTGRES_PASSWORD: richbooks123
+      POSTGRES_DB: richbooks
+      DATA_DIR: /data
+    volumes:
+      - ./sample-data:/data:ro
+      - ./postgres/import-csv.py:/app/import-csv.py:ro
+    command: >
+      sh -c "
+        pip install pandas psycopg2-binary &&
+        python /app/import-csv.py
+      "
+    networks:
+      - richbooks-network
+
+  # MCP Service
+  mcp:
+    build:
+      context: ./mcp
+      dockerfile: Dockerfile
+    container_name: richbooks-mcp
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: richbooks
+      POSTGRES_PASSWORD: richbooks123
+      POSTGRES_DB: richbooks
+    ports:
+      - "8000:8000"
+    networks:
+      - richbooks-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # CFO Agent
+  cfo-agent:
+    build:
+      context: ./agents/cfo
+      dockerfile: Dockerfile
+    container_name: richbooks-cfo
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: richbooks
+      POSTGRES_PASSWORD: richbooks123
+      POSTGRES_DB: richbooks
+    ports:
+      - "8001:8000"
+    networks:
+      - richbooks-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Bookkeeper Agent
+  bookkeeper-agent:
+    build:
+      context: ./agents/bookkeeper
+      dockerfile: Dockerfile
+    container_name: richbooks-bookkeeper
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: richbooks
+      POSTGRES_PASSWORD: richbooks123
+      POSTGRES_DB: richbooks
+    ports:
+      - "8002:8000"
+    networks:
+      - richbooks-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: richbooks-frontend
+    depends_on:
+      - cfo-agent
+      - bookkeeper-agent
+    ports:
+      - "8080:80"
+    networks:
+      - richbooks-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  richbooks-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+    driver: local
+

@@ -1,0 +1,52 @@
+restaurant_id,amount,description,date
+1,1250.50,Food sales - lunch service,2024-07-01
+1,890.25,Beverage sales,2024-07-01
+1,-450.00,Food supplies purchase,2024-07-01
+1,-120.50,Cleaning supplies,2024-07-02
+1,1580.75,Food sales - dinner service,2024-07-02
+1,650.00,Catering order,2024-07-02
+1,-890.00,Meat supplier payment,2024-07-03
+1,1920.50,Weekend brunch sales,2024-07-03
+1,-250.00,Utilities - electricity,2024-07-03
+1,1450.25,Dinner service revenue,2024-07-04
+2,980.50,Lunch sales,2024-07-01
+2,1240.00,Dinner sales,2024-07-01
+2,-560.00,Produce delivery,2024-07-02
+2,1680.75,Weekend sales,2024-07-02
+2,-890.50,Staff wages,2024-07-03
+2,1120.00,Takeout orders,2024-07-03
+2,-340.00,Equipment repair,2024-07-04
+2,1560.25,Dinner service,2024-07-04
+2,-180.00,Cleaning service,2024-07-05
+2,1890.50,Friday night sales,2024-07-05
+3,2150.00,Fine dining - dinner,2024-07-01
+3,-670.00,Wine supplier,2024-07-01
+3,1980.50,Lunch service,2024-07-02
+3,-1200.00,Rent payment,2024-07-02
+3,2450.75,Saturday dinner service,2024-07-03
+3,1560.00,Sunday brunch,2024-07-03
+3,-890.00,Seafood delivery,2024-07-04
+3,2180.50,Dinner service,2024-07-04
+3,-450.00,Marketing expenses,2024-07-05
+3,1920.25,Weekday lunch,2024-07-05
+1,1340.50,Lunch rush,2024-07-06
+1,1890.75,Dinner service,2024-07-06
+1,-560.00,Bakery supplies,2024-07-07
+1,1670.50,Sunday brunch,2024-07-07
+1,-290.00,Gas bill,2024-07-08
+1,1450.25,Monday dinner,2024-07-08
+1,-780.00,Vendor payment,2024-07-09
+1,1580.50,Tuesday sales,2024-07-09
+1,1920.75,Wednesday dinner,2024-07-10
+1,-340.00,Maintenance,2024-07-10
+2,1280.50,Monday lunch,2024-07-06
+2,1650.00,Monday dinner,2024-07-06
+2,-490.00,Supply restock,2024-07-07
+2,1890.25,Tuesday sales,2024-07-07
+2,1560.50,Wednesday lunch,2024-07-08
+2,-670.00,Inventory purchase,2024-07-08
+2,1980.75,Thursday dinner,2024-07-09
+2,-230.00,Repairs,2024-07-09
+2,1750.50,Friday lunch,2024-07-10
+2,2140.00,Friday dinner,2024-07-10
+

@@ -1,0 +1,226 @@
+# Job to import CSV data into Postgres
+# This runs once after Postgres is ready
+# To re-run: kubectl delete job csv-import -n richbooks && kubectl apply -f 03-csv-import-job.yaml
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: csv-data
+  namespace: richbooks
+data:
+  sample_ledger.csv: |
+    restaurant_id,amount,description,date
+    1,1250.50,Food sales - lunch service,2024-07-01
+    1,890.25,Beverage sales,2024-07-01
+    1,-450.00,Food supplies purchase,2024-07-01
+    1,-120.50,Cleaning supplies,2024-07-02
+    1,1580.75,Food sales - dinner service,2024-07-02
+    1,650.00,Catering order,2024-07-02
+    1,-890.00,Meat supplier payment,2024-07-03
+    1,1920.50,Weekend brunch sales,2024-07-03
+    1,-250.00,Utilities - electricity,2024-07-03
+    1,1450.25,Dinner service revenue,2024-07-04
+    2,980.50,Lunch sales,2024-07-01
+    2,1240.00,Dinner sales,2024-07-01
+    2,-560.00,Produce delivery,2024-07-02
+    2,1680.75,Weekend sales,2024-07-02
+    2,-890.50,Staff wages,2024-07-03
+    2,1120.00,Takeout orders,2024-07-03
+    2,-340.00,Equipment repair,2024-07-04
+    2,1560.25,Dinner service,2024-07-04
+    2,-180.00,Cleaning service,2024-07-05
+    2,1890.50,Friday night sales,2024-07-05
+    3,2150.00,Fine dining - dinner,2024-07-01
+    3,-670.00,Wine supplier,2024-07-01
+    3,1980.50,Lunch service,2024-07-02
+    3,-1200.00,Rent payment,2024-07-02
+    3,2450.75,Saturday dinner service,2024-07-03
+    3,1560.00,Sunday brunch,2024-07-03
+    3,-890.00,Seafood delivery,2024-07-04
+    3,2180.50,Dinner service,2024-07-04
+    3,-450.00,Marketing expenses,2024-07-05
+    3,1920.25,Weekday lunch,2024-07-05
+
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: csv-import
+  namespace: richbooks
+  labels:
+    app: csv-import
+spec:
+  ttlSecondsAfterFinished: 300  # Clean up after 5 minutes
+  template:
+    metadata:
+      labels:
+        app: csv-import
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+      # Wait for Postgres to be ready
+      - name: wait-for-postgres
+        image: postgres:16-alpine
+        command:
+        - sh
+        - -c
+        - |
+          until pg_isready -h postgres-service -U richbooks; do
+            echo "Waiting for Postgres..."
+            sleep 2
+          done
+          echo "Postgres is ready!"
+        env:
+        - name: PGPASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_PASSWORD
+      containers:
+      - name: csv-import
+        image: python:3.11-slim
+        command:
+        - sh
+        - -c
+        - |
+          pip install pandas psycopg2-binary
+          python /scripts/import-csv.py
+        env:
+        - name: POSTGRES_HOST
+          value: postgres-service
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_PASSWORD
+        - name: POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: POSTGRES_DB
+        - name: DATA_DIR
+          value: /data
+        volumeMounts:
+        - name: csv-data
+          mountPath: /data
+        - name: import-script
+          mountPath: /scripts
+      volumes:
+      - name: csv-data
+        configMap:
+          name: csv-data
+      - name: import-script
+        configMap:
+          name: csv-import-script
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: csv-import-script
+  namespace: richbooks
+data:
+  import-csv.py: |
+    #!/usr/bin/env python3
+    import os
+    import sys
+    import glob
+    import pandas as pd
+    import psycopg2
+    from psycopg2.extras import execute_batch
+    
+    def get_db_connection():
+        try:
+            conn = psycopg2.connect(
+                host=os.getenv('POSTGRES_HOST', 'localhost'),
+                port=os.getenv('POSTGRES_PORT', '5432'),
+                database=os.getenv('POSTGRES_DB', 'richbooks'),
+                user=os.getenv('POSTGRES_USER', 'richbooks'),
+                password=os.getenv('POSTGRES_PASSWORD', 'richbooks123')
+            )
+            return conn
+        except Exception as e:
+            print(f"Error connecting to database: {e}")
+            sys.exit(1)
+    
+    def import_csv_file(csv_path, conn):
+        print(f"Processing: {csv_path}")
+        try:
+            df = pd.read_csv(csv_path)
+            required_columns = ['restaurant_id', 'amount', 'description', 'date']
+            missing_columns = [col for col in required_columns if col not in df.columns]
+            
+            if missing_columns:
+                print(f"Warning: Missing columns {missing_columns}, skipping...")
+                return 0
+            
+            df = df[required_columns].copy()
+            df['date'] = pd.to_datetime(df['date']).dt.date
+            df = df.dropna()
+            
+            insert_query = """
+                INSERT INTO ledger (restaurant_id, amount, description, date)
+                VALUES (%s, %s, %s, %s)
+            """
+            
+            records = df.to_records(index=False).tolist()
+            cursor = conn.cursor()
+            execute_batch(cursor, insert_query, records, page_size=1000)
+            conn.commit()
+            cursor.close()
+            
+            row_count = len(records)
+            print(f"✓ Imported {row_count} rows from {os.path.basename(csv_path)}")
+            return row_count
+        except Exception as e:
+            print(f"Error importing {csv_path}: {e}")
+            conn.rollback()
+            return 0
+    
+    def main():
+        print("=" * 60)
+        print("RichBooks CSV Import")
+        print("=" * 60)
+        
+        data_dir = os.getenv('DATA_DIR', '/data')
+        csv_pattern = os.path.join(data_dir, '*.csv')
+        csv_files = glob.glob(csv_pattern)
+        
+        if not csv_files:
+            print(f"No CSV files found in {data_dir}")
+            sys.exit(0)
+        
+        print(f"Found {len(csv_files)} CSV file(s)")
+        conn = get_db_connection()
+        
+        print("Clearing existing data...")
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM ledger")
+        conn.commit()
+        cursor.close()
+        
+        total_rows = 0
+        for csv_file in sorted(csv_files):
+            rows_imported = import_csv_file(csv_file, conn)
+            total_rows += rows_imported
+        
+        print("=" * 60)
+        print(f"Import Complete! Total rows: {total_rows}")
+        
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM ledger")
+        count = cursor.fetchone()[0]
+        print(f"Database row count: {count}")
+        cursor.close()
+        conn.close()
+    
+    if __name__ == "__main__":
+        main()
+

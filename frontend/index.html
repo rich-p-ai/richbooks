@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RichBooks - Restaurant Ledger</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🍽️ RichBooks</h1>
+            <p class="subtitle">Restaurant Ledger Management System</p>
+        </header>
+
+        <div class="stats-container">
+            <div class="stat-card">
+                <div class="stat-label">Total Transactions</div>
+                <div class="stat-value" id="total-count">-</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Last Updated</div>
+                <div class="stat-value" id="last-updated">-</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Status</div>
+                <div class="stat-value" id="status">Loading...</div>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>📊 Recent Transactions (Last 10)</h2>
+            <button onclick="refreshTransactions()" class="refresh-btn">🔄 Refresh</button>
+            
+            <div id="loading" class="loading">Loading transactions...</div>
+            <div id="error" class="error" style="display: none;"></div>
+            
+            <div class="table-container">
+                <table id="transactions-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Restaurant</th>
+                            <th>Date</th>
+                            <th>Description</th>
+                            <th>Amount</th>
+                            <th>Updated</th>
+                        </tr>
+                    </thead>
+                    <tbody id="transactions-body">
+                        <!-- Transactions will be inserted here -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="section">
+            <h2>🤖 AI Agents</h2>
+            
+            <div class="agents-container">
+                <div class="agent-card">
+                    <h3>💼 CFO Agent</h3>
+                    <p>Ask financial questions and get insights</p>
+                    <textarea id="cfo-prompt" placeholder="Example: What is the total revenue this month?"></textarea>
+                    <button onclick="queryCFO()" class="agent-btn cfo-btn">Ask CFO</button>
+                    <div id="cfo-response" class="response"></div>
+                </div>
+
+                <div class="agent-card">
+                    <h3>📝 Bookkeeper Agent</h3>
+                    <p>Add transactions or view ledger data</p>
+                    <textarea id="bookkeeper-prompt" placeholder="Example: Add a transaction for $150 for supplies purchased today"></textarea>
+                    <button onclick="queryBookkeeper()" class="agent-btn bookkeeper-btn">Ask Bookkeeper</button>
+                    <div id="bookkeeper-response" class="response"></div>
+                </div>
+            </div>
+        </div>
+
+        <footer>
+            <p>RichBooks POC - Powered by OpenAI Assistants API (gpt-4o) | GKE Deployment</p>
+        </footer>
+    </div>
+
+    <script>
+        // Configuration - these will be updated based on environment
+        const BOOKKEEPER_URL = window.location.hostname === 'localhost' 
+            ? 'http://localhost:8002' 
+            : 'http://bookkeeper-agent.richbooks.svc.cluster.local:8000';
+        
+        const CFO_URL = window.location.hostname === 'localhost' 
+            ? 'http://localhost:8001' 
+            : 'http://cfo-agent.richbooks.svc.cluster.local:8000';
+
+        // Format currency
+        function formatCurrency(amount) {
+            const num = parseFloat(amount);
+            const formatted = Math.abs(num).toFixed(2);
+            const symbol = num >= 0 ? '+$' : '-$';
+            const className = num >= 0 ? 'positive' : 'negative';
+            return `<span class="${className}">${symbol}${formatted}</span>`;
+        }
+
+        // Format date
+        function formatDate(dateString) {
+            const date = new Date(dateString);
+            return date.toLocaleDateString('en-US', { 
+                year: 'numeric', 
+                month: 'short', 
+                day: 'numeric' 
+            });
+        }
+
+        // Format datetime
+        function formatDateTime(dateString) {
+            const date = new Date(dateString);
+            return date.toLocaleString('en-US', { 
+                year: 'numeric', 
+                month: 'short', 
+                day: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit'
+            });
+        }
+
+        // Load transactions
+        async function loadTransactions() {
+            const loading = document.getElementById('loading');
+            const error = document.getElementById('error');
+            const tbody = document.getElementById('transactions-body');
+            const status = document.getElementById('status');
+            
+            loading.style.display = 'block';
+            error.style.display = 'none';
+            tbody.innerHTML = '';
+            status.textContent = 'Loading...';
+            
+            try {
+                const response = await fetch(`${BOOKKEEPER_URL}/query`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        prompt: 'Show the last 10 transactions ordered by updated_at'
+                    })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                // Parse the response to extract transaction data
+                // The bookkeeper will execute a SELECT query and return results
+                if (data.operations && data.operations.length > 0) {
+                    // Find the SELECT operation
+                    const selectOp = data.operations.find(op => op.function === 'execute_select_query');
+                    if (selectOp && selectOp.arguments && selectOp.arguments.sql) {
+                        // Re-query with the SQL to get raw results
+                        // For simplicity, we'll parse from the answer
+                        displayTransactionsFromAnswer(data.answer);
+                    }
+                } else {
+                    displayTransactionsFromAnswer(data.answer);
+                }
+                
+                loading.style.display = 'none';
+                status.textContent = '✅ Connected';
+                document.getElementById('last-updated').textContent = new Date().toLocaleTimeString();
+                
+            } catch (err) {
+                console.error('Error loading transactions:', err);
+                loading.style.display = 'none';
+                error.style.display = 'block';
+                error.textContent = `Error: ${err.message}. Make sure the bookkeeper agent is running.`;
+                status.textContent = '❌ Error';
+            }
+        }
+
+        // Display transactions from answer (fallback)
+        function displayTransactionsFromAnswer(answer) {
+            const tbody = document.getElementById('transactions-body');
+            tbody.innerHTML = `
+                <tr>
+                    <td colspan="6" class="ai-response">${answer}</td>
+                </tr>
+            `;
+            document.getElementById('total-count').textContent = 'See above';
+        }
+
+        // Refresh transactions
+        function refreshTransactions() {
+            loadTransactions();
+        }
+
+        // Query CFO agent
+        async function queryCFO() {
+            const prompt = document.getElementById('cfo-prompt').value;
+            const responseDiv = document.getElementById('cfo-response');
+            
+            if (!prompt) {
+                alert('Please enter a question for the CFO');
+                return;
+            }
+            
+            responseDiv.innerHTML = '<div class="loading">Asking CFO...</div>';
+            
+            try {
+                const response = await fetch(`${CFO_URL}/query`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ prompt })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                let html = `<div class="answer"><strong>CFO Response:</strong><br>${data.answer}</div>`;
+                
+                if (data.sql_queries && data.sql_queries.length > 0) {
+                    html += '<div class="sql-queries"><strong>SQL Queries:</strong><ul>';
+                    data.sql_queries.forEach(sql => {
+                        html += `<li><code>${sql}</code></li>`;
+                    });
+                    html += '</ul></div>';
+                }
+                
+                responseDiv.innerHTML = html;
+                
+            } catch (err) {
+                console.error('Error querying CFO:', err);
+                responseDiv.innerHTML = `<div class="error">Error: ${err.message}</div>`;
+            }
+        }
+
+        // Query Bookkeeper agent
+        async function queryBookkeeper() {
+            const prompt = document.getElementById('bookkeeper-prompt').value;
+            const responseDiv = document.getElementById('bookkeeper-response');
+            
+            if (!prompt) {
+                alert('Please enter a request for the Bookkeeper');
+                return;
+            }
+            
+            responseDiv.innerHTML = '<div class="loading">Processing...</div>';
+            
+            try {
+                const response = await fetch(`${BOOKKEEPER_URL}/query`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ prompt })
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                let html = `<div class="answer"><strong>Bookkeeper Response:</strong><br>${data.answer}</div>`;
+                
+                if (data.operations && data.operations.length > 0) {
+                    html += '<div class="operations"><strong>Operations:</strong><ul>';
+                    data.operations.forEach(op => {
+                        html += `<li><strong>${op.function}</strong>: ${JSON.stringify(op.arguments)}</li>`;
+                    });
+                    html += '</ul></div>';
+                }
+                
+                responseDiv.innerHTML = html;
+                
+                // Refresh transactions if it was an insert
+                const hasInsert = data.operations?.some(op => op.function === 'insert_transaction');
+                if (hasInsert) {
+                    setTimeout(() => loadTransactions(), 1000);
+                }
+                
+            } catch (err) {
+                console.error('Error querying Bookkeeper:', err);
+                responseDiv.innerHTML = `<div class="error">Error: ${err.message}</div>`;
+            }
+        }
+
+        // Load transactions on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            loadTransactions();
+        });
+
+        // Auto-refresh every 30 seconds
+        setInterval(() => {
+            loadTransactions();
+        }, 30000);
+    </script>
+</body>
+</html>
+
